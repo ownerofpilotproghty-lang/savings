@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<title>Sub Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#EEF2F5;--surface:#fff;--ink:#13202A;--muted:#5A6B78;--line:#D5DDE3;--accent:#2745F0;--on:#fff;--warn:#B45F00;--warnbg:#FFEFD2;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0E171E;--surface:#16232D;--ink:#EAF0F4;--muted:#93A5B2;--line:#273945;--accent:#7C93FF;--on:#0E171E;--warn:#FFC266;--warnbg:#3A2A0C;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Roboto,sans-serif;line-height:1.45;padding:calc(env(safe-area-inset-top,0px) + 18px) 16px calc(env(safe-area-inset-bottom,0px) + 40px)}
+main{max-width:560px;margin:0 auto}
+h1{font-size:1rem;font-weight:600;color:var(--muted);margin:0 0 4px}
+.total{font-size:3.2rem;font-weight:800;letter-spacing:-.03em;line-height:1;margin:0}
+.total small{font-size:1rem;font-weight:400;color:var(--muted)}
+.sub{color:var(--muted);margin:6px 0 16px}
+.card,li{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 20px}
+.full{grid-column:1/-1}
+label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted)}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%;min-width:0}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--accent);color:var(--on);border:0;border-radius:8px;padding:12px;font-weight:600;width:100%}
+.btn.alt{background:none;color:var(--accent);border:1px solid var(--accent)}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+li.soon{border-color:var(--warn)}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.name{font-weight:600;overflow-wrap:anywhere}
+.price{font-weight:600;white-space:nowrap}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:.85rem;color:var(--muted)}
+.chip{background:var(--bg);border-radius:99px;padding:2px 10px}
+.chip.warn{background:var(--warnbg);color:var(--warn);font-weight:600}
+.act{display:flex;gap:14px;margin-top:8px;font-size:.88rem}
+.act a,.act button{color:var(--accent);background:none;border:0;padding:0;text-decoration:underline;font-size:inherit}
+.act .del{color:var(--muted)}
+.found{display:flex;gap:10px;align-items:flex-start}
+.found input{width:auto;margin-top:4px}
+#status{color:var(--muted);font-size:.9rem;margin:8px 0}
+.empty{text-align:center;color:var(--muted);padding:26px 10px;border:1px dashed var(--line);border-radius:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>You spend about</h1>
+<p class="total"><span id="monthly">$0.00</span> <small>a month</small></p>
+<p class="sub" id="summary"></p>
+
+<button class="btn alt" id="scanBtn" type="button">Find subscriptions in my Gmail</button>
+<p id="status"></p>
+<div id="found"></div>
+
+<form id="f" class="card">
+  <label class="full">Name<input id="name" required maxlength="60" placeholder="Netflix, gym, iCloud"></label>
+  <label>Price ($)<input id="price" type="number" inputmode="decimal" min="0" step="0.01" required></label>
+  <label>Billed<select id="cycle"><option value="m">Monthly</option><option value="y">Yearly</option><option value="w">Weekly</option><option value="f">Fortnightly</option></select></label>
+  <label class="full">Next renewal<input id="next" type="date" required></label>
+  <button class="btn full" type="submit">Add subscription</button>
+</form>
+<ul id="list"></ul>
+</main>
+<script>
+const WEB_CLIENT_ID="PASTE_WEB_CLIENT_ID";
+const KEY="subs-v1";
+let subs=[];try{subs=JSON.parse(localStorage.getItem(KEY)||"[]")||[]}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(subs))}catch(e){}};
+const $=id=>document.getElementById(id);
+const money=n=>"$"+n.toLocaleString("en-AU",{minimumFractionDigits:2,maximumFractionDigits:2});
+const pm=s=>s.price*({m:1,y:1/12,w:52/12,f:26/12}[s.cycle]);
+const cn={m:"month",y:"year",w:"week",f:"fortnight"};
+const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
+function step(d,c){const x=new Date(d);if(c==="m")x.setMonth(x.getMonth()+1);else if(c==="y")x.setFullYear(x.getFullYear()+1);else x.setDate(x.getDate()+(c==="w"?7:14));return x}
+function nextDate(s){let d=new Date(s.next+"T00:00:00"),n=0;while(d<today()&&n<500){d=step(d,s.cycle);n++}return d}
+const daysTo=d=>Math.round((d-today())/864e5);
+const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+function render(){
+  const list=$("list");list.textContent="";
+  const total=subs.reduce((a,s)=>a+pm(s),0);$("monthly").textContent=money(total);
+  $("summary").textContent=subs.length?money(total*12)+" a year across "+subs.length+" subscription"+(subs.length===1?"":"s")+".":"Add one below, or scan your Gmail.";
+  if(!subs.length){const e=document.createElement("div");e.className="empty";e.textContent="Nothing here yet.";list.append(e);return}
+  for(const {s,d} of subs.map(s=>({s,d:nextDate(s)})).sort((a,b)=>a.d-b.d)){
+    const n=daysTo(d),li=document.createElement("li");if(n<=7)li.className="soon";
+    const r=document.createElement("div");r.className="row";
+    const nm=document.createElement("span");nm.className="name";nm.textContent=s.name;
+    const pr=document.createElement("span");pr.className="price";pr.textContent=money(s.price)+" / "+cn[s.cycle];
+    r.append(nm,pr);
+    const m=document.createElement("div");m.className="meta";
+    const c=document.createElement("span");c.className="chip"+(n<=7?" warn":"");
+    c.textContent=n===0?"Renews today":n===1?"Renews tomorrow":"Renews in "+n+" days";
+    const dt=document.createElement("span");dt.textContent=d.toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"});
+    m.append(c,dt);
+    const a=document.createElement("div");a.className="act";
+    const k=document.createElement("a");k.href="https://www.google.com.au/search?q="+encodeURIComponent(s.name+" cheaper plan alternative discount Australia");k.target="_blank";k.rel="noopener noreferrer";k.textContent="Find cheaper";
+    const x=document.createElement("button");x.type="button";x.className="del";x.textContent="Remove";
+    x.onclick=()=>{subs=subs.filter(q=>q.id!==s.id);save();render()};
+    a.append(k,x);li.append(r,m,a);list.append(li);
+  }
+}
+function addSub(o){subs.push({id:Date.now()+Math.random().toString(36).slice(2),...o});save()}
+$("f").addEventListener("submit",e=>{e.preventDefault();const p=parseFloat($("price").value);if(isNaN(p))return;addSub({name:$("name").value.trim(),price:p,cycle:$("cycle").value,next:$("next").value});$("f").reset();$("next").value=iso(new Date());render()});
+$("next").value=iso(new Date());
+
+/* ---- Gmail scan: runs on the phone, nothing is sent to any server except Google ---- */
+const status=t=>{$("status").textContent=t};
+const GM="https://gmail.googleapis.com/gmail/v1/users/me/messages";
+const QUERY='newer_than:365d (receipt OR invoice OR renewal OR subscription OR "payment received" OR billing OR "tax invoice") -category:promotions -category:social -category:forums';
+function domainOf(from){const m=/<([^>]+)>/.exec(from)||[null,from];const h=(m[1].split("@")[1]||"").toLowerCase().replace(/[^a-z0-9.-]/g,"");const p=h.split(".");const sld=["com","co","net","org","gov"];return p.length>2&&sld.includes(p[p.length-2])?p.slice(-3).join("."):p.slice(-2).join(".")}
+function nameOf(from,dom){const m=/^\s*"?([^"<]+?)"?\s*</.exec(from);const n=m?m[1].trim():"";return n&&n.length<40?n:dom.split(".")[0]}
+function amountOf(t){const m=/(?:A?\$|AUD\s?)\s?(\d{1,4}(?:[.,]\d{2})?)/i.exec(t);return m?parseFloat(m[1].replace(",",".")):null}
+async function gget(url,tok){const r=await fetch(url,{headers:{Authorization:"Bearer "+tok}});if(!r.ok)throw new Error("Gmail "+r.status);return r.json()}
+$("scanBtn").addEventListener("click",async()=>{
+  const SL=window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.SocialLogin;
+  if(!SL){status("Email scan only works in the Android app.");return}
+  if(WEB_CLIENT_ID.startsWith("PASTE")){status("Add your Google Web client ID in index.html first (see README).");return}
+  try{
+    status("Signing in…");
+    await SL.initialize({google:{webClientId:WEB_CLIENT_ID}});
+    const r=await SL.login({provider:"google",options:{scopes:["https://www.googleapis.com/auth/gmail.readonly"]}});
+    const tok=r&&r.result&&r.result.accessToken&&r.result.accessToken.token;
+    if(!tok)throw new Error("No access token returned");
+    status("Searching your mail…");
+    const list=await gget(GM+"?maxResults=200&q="+encodeURIComponent(QUERY),tok);
+    const ids=(list.messages||[]).map(m=>m.id);
+    const msgs=[];
+    for(let i=0;i<ids.length;i+=10){
+      status("Reading "+Math.min(i+10,ids.length)+" of "+ids.length+"…");
+      const part=await Promise.all(ids.slice(i,i+10).map(id=>gget(GM+"/"+id+"?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=List-Unsubscribe",tok)));
+      msgs.push(...part);
+    }
+    const g={};
+    for(const m of msgs){
+      const h=Object.fromEntries((m.payload.headers||[]).map(x=>[x.name.toLowerCase(),x.value]));
+      const from=h.from||"",subj=h.subject||"",dom=domainOf(from);if(!dom)continue;
+      const amt=amountOf(subj+" "+(m.snippet||""));
+      (g[dom]=g[dom]||{dom,name:nameOf(from,dom),items:[]}).items.push({t:+m.internalDate,amt,subj,unsub:!!h["list-unsubscribe"]});
+    }
+    const out=[];
+    for(const k in g){
+      const x=g[k],paid=x.items.filter(i=>i.amt!==null).sort((a,b)=>a.t-b.t);
+      if(!paid.length)continue;
+      const keyword=paid.some(i=>/renew|subscription|membership|recurring|monthly|annual/i.test(i.subj));
+      if(paid.length<2&&!keyword)continue;
+      let cycle="m";
+      if(paid.length>1){const gaps=paid.slice(1).map((p,i)=>(p.t-paid[i].t)/864e5).sort((a,b)=>a-b);const med=gaps[Math.floor(gaps.length/2)];cycle=med<10?"w":med<20?"f":med<45?"m":"y"}
+      const last=paid[paid.length-1];
+      out.push({name:x.name,price:last.amt,cycle,next:iso(step(new Date(last.t),cycle)),n:paid.length});
+    }
+    out.sort((a,b)=>b.n-a.n);
+    showFound(out,msgs.length);
+  }catch(e){status("Scan failed: "+(e&&e.message?e.message:"unknown error")+". Check the README steps.")}
+});
+function showFound(out,total){
+  const box=$("found");box.textContent="";
+  if(!out.length){status("Read "+total+" emails and found nothing that looks like a paid subscription.");return}
+  status("Read "+total+" emails. Tick the ones that are real subscriptions. Prices are guesses from the latest receipt.");
+  const card=document.createElement("div");card.className="card";card.style.marginBottom="16px";
+  out.forEach((o,i)=>{
+    const row=document.createElement("label");row.className="found";
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=true;cb.dataset.i=i;
+    const t=document.createElement("span");t.textContent=o.name+" · "+money(o.price)+" / "+cn[o.cycle]+" · seen "+o.n+" times";
+    row.append(cb,t);card.append(row);
+  });
+  const add=document.createElement("button");add.className="btn";add.type="button";add.style.marginTop="10px";add.textContent="Add selected";
+  add.onclick=()=>{card.querySelectorAll("input:checked").forEach(c=>{const o=out[+c.dataset.i];if(!subs.some(s=>s.name.toLowerCase()===o.name.toLowerCase()))addSub({name:o.name,price:o.price,cycle:o.cycle,next:o.next})});box.textContent="";status("Added.");render()};
+  card.append(add);box.append(card);
+}
+render();
+</script>
+</body>
+</html>
