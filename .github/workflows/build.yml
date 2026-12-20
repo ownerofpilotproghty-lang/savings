@@ -15,6 +15,15 @@ jobs:
       - run: npm install
       - run: mkdir www && cp index.html www/
       - run: npx cap add android
+      - name: Pin androidx.browser to an older version
+        run: |
+          cat >> android/build.gradle <<'EOF'
+          allprojects {
+            configurations.all {
+              resolutionStrategy.force 'androidx.browser:browser:1.8.0'
+            }
+          }
+          EOF
       - run: mkdir -p ~/.android && base64 -d keystore.b64 > ~/.android/debug.keystore
       - run: npx cap sync android
       - run: cd android && ./gradlew assembleDebug
